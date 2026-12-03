@@ -26,14 +26,16 @@ export async function adminPost<T>(path:string,payload:unknown):Promise<T>{
 
 export const dateTime=(value:string|null|undefined)=>value?new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}):'—'
 export const dateOnly=(value:string|null|undefined)=>value?new Date(value).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—'
+// Gold periods are whole days stored at 00:00 UTC (as the Plano Gold page shows them).
+export const validDate=(value:string|null|undefined)=>value?new Date(value).toLocaleDateString('pt-BR',{timeZone:'UTC'}):'—'
 export const number=(value:number|string)=>Number(value).toLocaleString('pt-BR')
 
 export const accessLabels:Record<AccessState,string>={pending:'Aguardando pagamento',active:'Gold ativo',expired:'Vencido',exempt:'Isento'}
 export const exemptionLabels:Record<string,string>={super_admin:'SuperAdmin',email_exempt:'Conta autorizada',existing_account:'Acesso anterior',admin_courtesy:'Cortesia'}
 export function accessText(row:Pick<CustomerRow,'access'|'exemption'|'exemptionUntil'|'paidUntil'>){
  if(row.access==='exempt')return `Isento · ${exemptionLabels[row.exemption||'']||'isenção'}${row.exemptionUntil?' até '+dateOnly(row.exemptionUntil):''}`
- if(row.access==='active')return 'Gold ativo até '+dateOnly(row.paidUntil)
- if(row.access==='expired')return 'Vencido em '+dateOnly(row.paidUntil)
+ if(row.access==='active')return 'Gold ativo até '+validDate(row.paidUntil)
+ if(row.access==='expired')return 'Vencido em '+validDate(row.paidUntil)
  return accessLabels.pending
 }
 

@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {goldMoney} from '../../lib/gold-plan'
-import {adminGet,dateOnly,dateTime,number,accessLabels,type Dashboard,type Metrics} from '../../lib/saas-admin'
+import {adminGet,dateOnly,validDate,dateTime,number,accessLabels,type Dashboard,type Metrics} from '../../lib/saas-admin'
 import {DailyBars} from './DailyBars'
 
 export function AdminOverview({refresh}:{refresh:number}){
@@ -31,7 +31,7 @@ export function AdminOverview({refresh}:{refresh:number}){
    <DailyBars title="Pagamentos confirmados" points={series('payments')}/><DailyBars title="Visitas às páginas" points={series('visits')}/>
   </section>
   <div className="admin-columns">
-   <section className="admin-panel"><h3>Vencimentos nos próximos 30 dias</h3>{metrics.expiring.length?<ul className="admin-list">{metrics.expiring.map(e=><li key={e.accountId}><Link to={`?tela=clientes&conta=${e.accountId}`}>{e.name}</Link><span>{e.email}</span><span>{accessLabels[e.access]} até {dateOnly(e.until)}</span></li>)}</ul>:<p>Nenhum acesso vence nos próximos 30 dias.</p>}</section>
+   <section className="admin-panel"><h3>Vencimentos nos próximos 30 dias</h3>{metrics.expiring.length?<ul className="admin-list">{metrics.expiring.map(e=><li key={e.accountId}><Link to={`?tela=clientes&conta=${e.accountId}`}>{e.name}</Link><span>{e.email}</span><span>{accessLabels[e.access]} até {e.access==='active'?validDate(e.until):dateOnly(e.until)}</span></li>)}</ul>:<p>Nenhum acesso vence nos próximos 30 dias.</p>}</section>
    <section className="admin-panel"><h3>Cobranças com atenção</h3>{metrics.problems.length?<ul className="admin-list">{metrics.problems.map(p=><li key={p.accountId+p.state}><Link to={`?tela=clientes&conta=${p.accountId}`}>{p.email}</Link><span className="admin-badge is-warning">⚠ {p.state}</span><span>{goldMoney(p.amountCents)} · {dateTime(p.updatedAt)}</span></li>)}</ul>:<p>Nenhum estorno, contestação ou divergência.</p>}</section>
   </div>
   <div className="admin-columns">
