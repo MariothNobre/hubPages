@@ -24,15 +24,15 @@ export function annualUntil(payment){
 const safeInvoice=value=>{try{const url=new URL(value);return url.origin==='https://sandbox.asaas.com'?url.href:null}catch{return null}}
 export async function createGoldAnnual({pool,api,transaction,audit}){
  const c=await pool.connect()
- try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(702075,13)');if(!(await c.query('SELECT version FROM hubpages_schema_migrations WHERE version=13')).rowCount)await c.query(await readFile(new URL('./migrations/013-gold-annual.sql',import.meta.url),'utf8'));await c.query('COMMIT')}
+ try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(702075,13)');if(!(await c.query('SELECT version FROM hubpages_schema_migrations WHERE version=13')).rowCount)await c.query(await readFile(new URL('./migrations/013-gold-annual.sql',import.meta.url),'utf8'));if(!(await c.query('SELECT version FROM hubpages_schema_migrations WHERE version=14')).rowCount)await c.query(await readFile(new URL('./migrations/014-saas-admin.sql',import.meta.url),'utf8'));await c.query('COMMIT')}
  catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
  const plan=async()=>{const row=(await pool.query('SELECT amount_cents,version FROM hubpages_gold_plan WHERE id=1')).rows[0];return {name:'Gold',amountCents:row.amount_cents,version:row.version,currency:'BRL',cycle:'YEARLY',environment:'sandbox'}}
  const orderFor=async account=>(await pool.query('SELECT * FROM hubpages_gold_orders WHERE account_id=$1',[account])).rows[0]
  const access=async identity=>{
   if(!identity)throw authorityError(401,'Entre na sua conta para continuar.')
   if(identity.role==='super_admin')return {allowed:true,reason:'super_admin',state:'exempt',validUntil:null}
-  const grant=(await pool.query('SELECT reason FROM hubpages_gold_grants WHERE account_id=$1',[identity.ownerId])).rows[0]
-  if(grant)return {allowed:true,reason:grant.reason,state:'exempt',validUntil:null}
+  const grant=(await pool.query('SELECT reason,expires_at FROM hubpages_gold_grants WHERE account_id=$1 AND (expires_at IS NULL OR expires_at>now())',[identity.ownerId])).rows[0]
+  if(grant)return {allowed:true,reason:grant.reason,state:'exempt',validUntil:grant.expires_at?new Date(grant.expires_at).toISOString():null}
   const paid=(await pool.query("SELECT max(valid_until) AS until FROM hubpages_gold_payments WHERE account_id=$1 AND state IN ('CONFIRMED','RECEIVED')",[identity.ownerId])).rows[0].until
   const allowed=Boolean(paid&&new Date(paid)>new Date())
   return {allowed,reason:allowed?'paid':paid?'expired':'payment_required',state:allowed?'active':paid?'expired':'pending',validUntil:paid||null}
@@ -114,7 +114,7 @@ export async function createGoldAnnual({pool,api,transaction,audit}){
   }
   return sync(identity)
  }
- const adminStatus=async()=>({plan:await plan(),accounts:(await pool.query(`SELECT a.id AS "accountId",u.name,u.email,CASE WHEN r.role='super_admin' THEN 'super_admin' ELSE g.reason END AS exemption,o.phase,o.amount_cents AS "amountCents",o.payment_status AS "paymentStatus",max(p.valid_until) AS "validUntil" FROM hubpages_accounts a JOIN hubpages_users u ON u.account_id=a.id LEFT JOIN hubpages_saas_roles r ON r.subject=u.id::text LEFT JOIN hubpages_gold_grants g ON g.account_id=a.id LEFT JOIN hubpages_gold_orders o ON o.account_id=a.id LEFT JOIN hubpages_gold_payments p ON p.account_id=a.id GROUP BY a.id,u.id,r.role,g.reason,o.phase,o.amount_cents,o.payment_status ORDER BY a.created_at DESC LIMIT 100`)).rows})
+ const adminStatus=async()=>({plan:await plan(),accounts:(await pool.query(`SELECT a.id AS "accountId",u.name,u.email,CASE WHEN r.role='super_admin' THEN 'super_admin' WHEN g.expires_at IS NULL OR g.expires_at>now() THEN g.reason END AS exemption,g.expires_at AS "exemptionUntil",o.phase,o.amount_cents AS "amountCents",o.payment_status AS "paymentStatus",max(p.valid_until) AS "validUntil" FROM hubpages_accounts a JOIN hubpages_users u ON u.account_id=a.id LEFT JOIN hubpages_saas_roles r ON r.subject=u.id::text LEFT JOIN hubpages_gold_grants g ON g.account_id=a.id LEFT JOIN hubpages_gold_orders o ON o.account_id=a.id LEFT JOIN hubpages_gold_payments p ON p.account_id=a.id GROUP BY a.id,u.id,r.role,g.reason,g.expires_at,o.phase,o.amount_cents,o.payment_status ORDER BY a.created_at DESC LIMIT 100`)).rows})
  const confirm=async(accountId,actor)=>{
   if(typeof accountId!=='string'||!/^[a-f0-9-]{36}$/.test(accountId))throw authorityError(422,'Conta inválida.')
   const row=await orderFor(accountId);if(!row?.subscription_id)throw authorityError(409,'Essa conta ainda não preparou o pagamento Gold.')

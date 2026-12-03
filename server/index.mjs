@@ -22,6 +22,7 @@ import { customerAuth, customerCookie, termsVersion } from './customer-auth.mjs'
 import { createSaasAuthority, saasDevEnabled } from './saas-authority.mjs'
 import {createAsaasSandbox} from './asaas-sandbox.mjs'
 import {reservedGoldEmail} from './gold-annual.mjs'
+import {createSaasAdmin,adminReason} from './saas-admin.mjs'
 
 const port = Number(process.env.PORT ?? 8080)
 const staticDir = resolve(process.env.STATIC_DIR ?? '/app/public')
@@ -56,6 +57,8 @@ const saasAuthority=saasDevEnabled(process.env,devPublicOrigin)?await createSaas
 
 const asaasSandbox=saasAuthority?await createAsaasSandbox({connectionString:process.env.DATABASE_URL,secret:sessionSecret,origin:devPublicOrigin}):null
 if(asaasSandbox){const drain=()=>void asaasSandbox.drain().catch(()=>{});setInterval(drain,15000).unref();setTimeout(drain,2000).unref()}
+// Created after the Gold service: migration 014 is applied with the Gold schema.
+const saasAdmin=asaasSandbox?await createSaasAdmin({connectionString:process.env.DATABASE_URL}):null
 
 const sessionCookie = 'hubpages_admin'
 let credentialRevision = (await loadStore()).admin?.passwordHash ?? ''
@@ -136,6 +139,16 @@ function verifyEncodedSecret(secret, encodedHash) {
   const expected = Buffer.from(digestValue, 'base64url')
   const actual = scryptSync(secret, Buffer.from(saltValue, 'base64url'), expected.length)
   return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+// SuperAdmin changes require the current password of the signed-in principal.
+async function confirmAdminPassword(customer,identity,body,message){
+  const key='asaas-action:'+identity.subject
+  if(!canAttemptLogin(key))return {status:429,message:'Muitas tentativas. Aguarde 15 minutos.'}
+  const encoded=customer?.passwordHash||(await loadStore()).admin?.passwordHash
+  if(typeof body.currentPassword!=='string'||body.currentPassword.length>200||!encoded||!verifyEncodedSecret(body.currentPassword,encoded))return {status:403,message}
+  loginAttempts.delete(key)
+  return null
 }
 
 function hashSecret(secret) {
@@ -412,10 +425,7 @@ async function handleApi(request, response, url) {
         if(request.method!=='POST')return sendJson(response,405,{message:'Método não permitido.'})
         if(!hasAllowedOrigin(request))return sendJson(response,403,{message:'Origem não autorizada.'})
         const body=await readJsonBody(request)
-        if(!canAttemptLogin('asaas-action:'+identity.subject))return sendJson(response,429,{message:'Muitas tentativas. Aguarde 15 minutos.'})
-        const encoded=customer?.passwordHash||(await loadStore()).admin?.passwordHash
-        if(typeof body.currentPassword!=='string'||body.currentPassword.length>200||!encoded||!verifyEncodedSecret(body.currentPassword,encoded))return sendJson(response,403,{message:'Confirme sua senha atual para configurar o Sandbox.'})
-        loginAttempts.delete('asaas-action:'+identity.subject)
+        const denied=await confirmAdminPassword(customer,identity,body,'Confirme sua senha atual para configurar o Sandbox.');if(denied)return sendJson(response,denied.status,{message:denied.message})
         if(action==='gold-price'){await asaasSandbox.gold.price(body,identity.subject);return sendJson(response,200,await asaasSandbox.gold.adminStatus())}
         if(action==='gold-confirm'){await asaasSandbox.gold.confirm(body.accountId,identity.subject);return sendJson(response,200,await asaasSandbox.gold.adminStatus())}
         if(action==='settings')return sendJson(response,200,await asaasSandbox.save(body,identity.subject))
@@ -425,12 +435,43 @@ async function handleApi(request, response, url) {
         if(action==='confirm'){await asaasSandbox.confirm(identity.subject);return sendJson(response,200,await asaasSandbox.status())}
         await asaasSandbox.drain();return sendJson(response,200,await asaasSandbox.status())
       }
-      const routes={'/api/saas/admin/dashboard':['admin.dashboard.read',()=>saasAuthority.dashboard()],'/api/saas/admin/users':['admin.users.read',async()=>({users:await saasAuthority.users()})],'/api/saas/admin/audit':['admin.audit.read',async()=>({events:await saasAuthority.events(url.searchParams.get('before'))})]}
+      const permit=async permission=>{if(!identity.permissions.includes(permission)&&canAttemptLogin('saas-denied:'+identity.subject))await saasAuthority.audit(identity.subject,'permission.denied',permission,'denied');await saasAuthority.require(identity,permission)}
+      // Customer management: reads are paged server-side; every change is
+      // reauthenticated, origin checked, justified and written to the audit.
+      const customerPath=url.pathname.match(/^\/api\/saas\/admin\/customers(?:\/([a-f0-9-]{36})(?:\/(suspend|reactivate|end-sessions|grant|revoke-grant|sync-gold|pages\/([a-f0-9-]{36})\/unpublish))?)?$/)
+      if(customerPath&&saasAdmin){
+       const [,accountId,action,pageId]=customerPath
+       if(!action){
+        if(request.method!=='GET')return sendJson(response,405,{message:'Método não permitido.'})
+        await permit('admin.users.read')
+        return sendJson(response,200,accountId?await saasAdmin.customer(accountId):await saasAdmin.customers(Object.fromEntries(url.searchParams)))
+       }
+       if(request.method!=='POST')return sendJson(response,405,{message:'Método não permitido.'})
+       await permit(pageId?'admin.pages.moderate':action==='sync-gold'?'admin.billing.manage':'admin.customers.manage')
+       if(!hasAllowedOrigin(request))return sendJson(response,403,{message:'Origem não autorizada.'})
+       const body=await readJsonBody(request)
+       const denied=await confirmAdminPassword(customer,identity,body,'Confirme sua senha atual para continuar.');if(denied)return sendJson(response,denied.status,{message:denied.message})
+       if(pageId){
+        const reason=adminReason(body.reason),page=await saasAdmin.pageOwner(accountId,pageId)
+        await platformStore.unpublish(page.ownerId,pageId,{revision:page.revision})
+        await saasAdmin.record(identity.subject,'page.moderation.unpublished',pageId,reason)
+       }else if(action==='sync-gold'){
+        const detail=await saasAdmin.customer(accountId)
+        await asaasSandbox.gold.sync({subject:detail.customer.userId,ownerId:accountId,role:'customer'})
+        await saasAdmin.record(identity.subject,'gold.admin.synced',accountId,null)
+       }else await saasAdmin.act(accountId,action,body,identity.subject)
+       return sendJson(response,200,await saasAdmin.customer(accountId))
+      }
+      if(url.pathname==='/api/saas/admin/metrics'&&saasAdmin){
+       if(request.method!=='GET')return sendJson(response,405,{message:'Método não permitido.'})
+       await permit('admin.metrics.read')
+       return sendJson(response,200,await saasAdmin.metrics(Object.fromEntries(url.searchParams)))
+      }
+      const routes={'/api/saas/admin/dashboard':['admin.dashboard.read',()=>saasAuthority.dashboard()],'/api/saas/admin/users':['admin.users.read',async()=>({users:await saasAuthority.users()})],'/api/saas/admin/audit':['admin.audit.read',async()=>saasAdmin?await saasAdmin.events(Object.fromEntries(url.searchParams)):({events:await saasAuthority.events(url.searchParams.get('before'))})]}
       const route=routes[url.pathname]
       if(!route)return sendJson(response,404,{message:'Recurso não encontrado.'})
       if(request.method!=='GET')return sendJson(response,405,{message:'Método não permitido.'})
-      if(!identity.permissions.includes(route[0])&&canAttemptLogin('saas-denied:'+identity.subject))await saasAuthority.audit(identity.subject,'permission.denied',route[0],'denied')
-      await saasAuthority.require(identity,route[0])
+      await permit(route[0])
       return sendJson(response,200,await route[1]())
     }catch(error){if(error.status)return sendJson(response,error.status,{message:error.message});throw error}
   }
