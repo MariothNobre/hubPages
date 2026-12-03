@@ -8,7 +8,7 @@ export function saasDevEnabled(env, origin) {
   (origin === 'https://dev.hubpages.com.br' || /^http:\/\/localhost:\d+$/.test(origin))
 }
 const digest = value => createHash('sha256').update(value).digest('hex')
-const permissions = Object.freeze({super_admin: ['admin.dashboard.read','admin.users.read','admin.audit.read','admin.billing.manage'], customer: []})
+const permissions = Object.freeze({super_admin: ['admin.dashboard.read','admin.users.read','admin.audit.read','admin.billing.manage','admin.customers.manage','admin.pages.moderate','admin.metrics.read'], customer: []})
 export const authorityError = (status, message) => Object.assign(new Error(message), {status})
 
 // No client-provided role, email or account identifier is accepted as authority.
@@ -67,6 +67,7 @@ export async function createSaasAuthority({connectionString, checkpointPath}) {
     (SELECT count(*)::integer FROM hubpages_accounts WHERE status='active') AS "activeAccounts",
     (SELECT count(*)::integer FROM hubpages_studio_pages) AS pages,
     (SELECT count(*)::integer FROM hubpages_studio_publications) AS "publicationSnapshots",
+    (SELECT count(*)::integer FROM hubpages_studio_pages WHERE editorial_status='published' AND COALESCE(extra->>'trashedAt','')='') AS "livePages",
     (SELECT COALESCE(sum(visits),0)::bigint::text FROM hubpages_studio_traffic) AS "recordedAccesses",
     (SELECT count(*)::integer FROM hubpages_studio_domains WHERE document->>'verified'='true') AS "verifiedDomains"`)
    return {...values.rows[0], financial:{configured:false,revenue:null}, infrastructure:{source:'node-process',rssBytes:process.memoryUsage().rss,vpsMetricsAvailable:false}}
