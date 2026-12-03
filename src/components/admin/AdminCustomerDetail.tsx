@@ -1,7 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react'
 import {Link} from 'react-router-dom'
 import {goldMoney} from '../../lib/gold-plan'
-import {adminGet,adminPost,accessText,actionLabel,dateOnly,dateTime,exemptionLabels,number,type AdminAction,type CustomerDetail,type CustomerPage} from '../../lib/saas-admin'
+import {adminGet,adminPost,accessText,actionLabel,dateOnly,validDate,dateTime,exemptionLabels,number,type AdminAction,type CustomerDetail,type CustomerPage} from '../../lib/saas-admin'
 
 type Pending={kind:AdminAction}|{kind:'unpublish';page:CustomerPage}
 const titles:Record<Pending['kind'],string>={suspend:'Suspender conta','reactivate':'Reativar conta','end-sessions':'Encerrar sessões','grant':'Conceder cortesia de acesso','revoke-grant':'Revogar cortesia','sync-gold':'Reconsultar cobrança no Asaas','unpublish':'Retirar página do ar'}
@@ -67,7 +67,7 @@ export function AdminCustomerDetail({accountId,refresh}:{accountId:string;refres
     <div><dt>Pedido</dt><dd>{data.order?`${goldMoney(data.order.amountCents)}/ano · versão ${data.order.planVersion} do preço · aceito em ${dateTime(data.order.acceptedAt)}`:'Nenhum checkout iniciado'}</dd></div>
     {data.order&&<div><dt>Cobrança</dt><dd>{data.order.paymentStatus||'Aguardando pagamento'} · etapa “{data.order.phase}”</dd></div>}
    </dl>
-   {data.payments.length>0&&<div className="admin-table is-compact"><table><thead><tr><th>Pagamento</th><th>Estado</th><th>Valor</th><th>Válido até</th></tr></thead><tbody>{data.payments.map(p=><tr key={p.id}><td><code>{p.id}</code></td><td>{p.state}</td><td>{goldMoney(p.amountCents)}</td><td>{dateOnly(p.validUntil)}</td></tr>)}</tbody></table></div>}
+   {data.payments.length>0&&<div className="admin-table is-compact"><table><thead><tr><th>Pagamento</th><th>Estado</th><th>Valor</th><th>Válido até</th></tr></thead><tbody>{data.payments.map(p=><tr key={p.id}><td><code>{p.id}</code></td><td>{p.state}</td><td>{goldMoney(p.amountCents)}</td><td>{validDate(p.validUntil)}</td></tr>)}</tbody></table></div>}
    </section>
    <section className="admin-panel"><h3>Domínios próprios</h3>{data.domains.length?<ul className="admin-list">{data.domains.map(d=><li key={d.hostname}><strong>{d.hostname}</strong><span>{d.verified?'✓ Verificado':'Pendente de verificação'}{d.enabled?' · ativo':''}</span><span>Última conferência: {dateTime(d.checkedAt)}</span></li>)}</ul>:<p>Nenhum domínio conectado.</p>}</section>
   </div>
