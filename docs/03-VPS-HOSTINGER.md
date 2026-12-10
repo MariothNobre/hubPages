@@ -79,3 +79,13 @@ Eles não devem ser removidos até a conclusão da virada para a VPS; a remoçã
 - A rota `/infancia_alem_das_telas` respondeu `200` em produção.
 - O endpoint `https://app.sistera.com.br/api/health` permaneceu saudável durante toda a virada.
 - A chave root temporária usada na manutenção foi removida ao final.
+
+## Gestão de Reuniões em `/reuniao` (10/12/2026)
+
+- A app Gestão de Reuniões roda fora da imagem da HubPages, nos containers `gestao-reunioes-prod` (porta interna 3100)
+  e `gestao-reunioes-dev` (porta interna 3101). Cada um fica na rede do Caddy e na rede interna do banco do seu ambiente.
+- Ela usa o banco PostgreSQL do ambiente, mas só o esquema `reuniao`, e não toca nas tabelas da HubPages.
+- O bloco gerenciado `deploy/Caddyfile.hubpages.caddy` encaminha `/reuniao/*` para esses containers e redireciona
+  `/reuniao` para `/reuniao/`. Mantenha essas linhas ao alterar o bloco, porque o `configure-proxy.sh` reescreve o bloco
+  inteiro no Caddyfile ativo.
+- Código e configuração na VPS: `/opt/gestao-reunioes/{dev,prod}` e `/etc/gestao-reunioes/{dev,prod}.env`.

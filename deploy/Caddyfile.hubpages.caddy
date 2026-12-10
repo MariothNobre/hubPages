@@ -1,6 +1,8 @@
 # BEGIN HUBPAGES MANAGED BLOCK
 hubpages.com.br, www.hubpages.com.br {
   encode zstd gzip
+  redir /reuniao /reuniao/ 308
+  reverse_proxy /reuniao/* gestao-reunioes-prod:3100
   reverse_proxy hubpages-prod:8080
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -14,6 +16,8 @@ hubpages.com.br, www.hubpages.com.br {
 
 dev.hubpages.com.br {
   encode zstd gzip
+  redir /reuniao /reuniao/ 308
+  reverse_proxy /reuniao/* gestao-reunioes-dev:3101
   reverse_proxy hubpages-dev:8080
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains"
